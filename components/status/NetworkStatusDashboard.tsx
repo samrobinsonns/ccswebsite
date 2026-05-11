@@ -28,6 +28,12 @@ function overallBannerTone(overall: NetworkStatusPayload["overall"]): {
       message: "Some systems unavailable",
     };
   }
+  if (overall === "unverified") {
+    return {
+      bg: "bg-slate-600",
+      message: "Live reachability checks are not available here",
+    };
+  }
   return {
     bg: "bg-red-600",
     message: "Service disruption",
@@ -38,8 +44,17 @@ function rollupGroup(monitors: NetworkMonitorSnapshot[]): {
   label: string;
   badgeClass: string;
 } {
-  const okCount = monitors.filter((x) => x.current.ok).length;
-  const allUp = okCount === monitors.length;
+  if (monitors.length > 0 && monitors.every((x) => x.current.liveCheckUnavailable)) {
+    return { label: "Not verified", badgeClass: "bg-slate-100 text-slate-600" };
+  }
+
+  const probed = monitors.filter((x) => !x.current.liveCheckUnavailable);
+  if (probed.length === 0) {
+    return { label: "Not verified", badgeClass: "bg-slate-100 text-slate-600" };
+  }
+
+  const okCount = probed.filter((x) => x.current.ok).length;
+  const allUp = okCount === probed.length;
   const noneUp = okCount === 0;
   if (allUp) {
     return { label: "Operational", badgeClass: "bg-emerald-50 text-emerald-800" };
@@ -50,28 +65,48 @@ function rollupGroup(monitors: NetworkMonitorSnapshot[]): {
   return { label: "Partial", badgeClass: "bg-amber-50 text-amber-900" };
 }
 
-function MonitorRow({ m }: { m: NetworkMonitorSnapshot }) {
+function MonitorRow({
+  m,
+  variant = "inGroup",
+}: {
+  m: NetworkMonitorSnapshot;
+  variant?: "inGroup" | "card";
+}) {
+  const u = m.current.liveCheckUnavailable;
   const ok = m.current.ok;
-  const statusLabel = ok ? "Operational" : "Unavailable";
-  const errorDetail = !ok && m.current.detail ? redactIPs(m.current.detail) : null;
+  const statusLabel = u ? "Not verified on this host" : ok ? "Operational" : "Unavailable";
+  const errorDetail =
+    !u && !ok && m.current.detail ? redactIPs(m.current.detail) : null;
+  const dotClass = u ? "bg-slate-400" : ok ? "bg-emerald-500" : "bg-red-500";
+  const badgeClass = u
+    ? "bg-slate-100 text-slate-600"
+    : ok
+      ? "bg-emerald-50 text-emerald-800"
+      : "bg-red-50 text-red-800";
+
+  const titleClass =
+    variant === "card" ? "text-base font-bold text-slate-900" : "text-sm font-semibold text-slate-900";
+
+  const liClass =
+    variant === "card"
+      ? "rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      : "border-t border-slate-100 px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 first:border-t-0";
 
   return (
-    <li className="border-t border-slate-100 px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 first:border-t-0">
+    <li className={liClass}>
       <div className="flex items-center gap-3 min-w-0">
-        <span
-          className={`shrink-0 h-2.5 w-2.5 rounded-full ${ok ? "bg-emerald-500" : "bg-red-500"}`}
-          aria-hidden
-        />
+        <span className={`shrink-0 h-2.5 w-2.5 rounded-full ${dotClass}`} aria-hidden />
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-900">{m.label}</p>
+          <p className={titleClass}>{m.label}</p>
+          {u ? (
+            <p className="text-xs text-slate-500 mt-0.5 max-w-md">
+              ICMP needs a server or VPS with ping available (not serverless builds such as Vercel).
+            </p>
+          ) : null}
         </div>
       </div>
       <div className="sm:text-right sm:shrink-0">
-        <span
-          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-            ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"
-          }`}
-        >
+        <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${badgeClass}`}>
           {statusLabel}
         </span>
         {errorDetail ? (
@@ -176,43 +211,9 @@ export function NetworkStatusDashboard(props: {
           ))}
 
           <ul className="space-y-3">
-            {snapshot.standaloneMonitors.map((m) => {
-              const errorDetail =
-                !m.current.ok && m.current.detail ? redactIPs(m.current.detail) : null;
-              return (
-                <li
-                  key={m.id}
-                  className="rounded-lg border border-slate-200 bg-white px-4 py-4 shadow-sm flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`shrink-0 h-2.5 w-2.5 rounded-full ${
-                        m.current.ok ? "bg-emerald-500" : "bg-red-500"
-                      }`}
-                      aria-hidden
-                    />
-                    <div className="min-w-0">
-                      <h2 className="text-base font-bold text-slate-900">{m.label}</h2>
-                    </div>
-                  </div>
-                  <div className="sm:text-right sm:shrink-0">
-                    <span
-                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-                        m.current.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"
-                      }`}
-                    >
-                      {m.current.ok ? "Operational" : "Unavailable"}
-                    </span>
-                    {errorDetail ? (
-                      <p className="text-xs text-red-600 mt-2 max-w-md sm:text-right sm:ml-auto break-words">
-                        {errorDetail.slice(0, 240)}
-                        {errorDetail.length > 240 ? "…" : ""}
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
+            {snapshot.standaloneMonitors.map((m) => (
+              <MonitorRow key={m.id} m={m} variant="card" />
+            ))}
           </ul>
         </div>
       </main>

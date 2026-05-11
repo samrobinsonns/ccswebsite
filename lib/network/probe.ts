@@ -10,6 +10,11 @@ export interface ProbeOutcome {
   latencyMs?: number;
   method: ProbeMethod;
   detail?: string;
+  /**
+   * When true (e.g. missing ping/fping on serverless FS), ICMP was not attempted.
+   * UI should show "live check unavailable", not reachable vs down.
+   */
+  liveCheckUnavailable?: boolean;
 }
 
 function parseFpingLatency(stdout: string): number | undefined {
@@ -82,8 +87,26 @@ async function probeSystemPing(host: string): Promise<ProbeOutcome> {
   }
 }
 
+/** True when this Node process can reasonably spawn ping/fping (local server, VPS). False on Vercel / many PaaS images (ENOENT on `ping`). */
+export function isLiveIcmpEnvironment(): boolean {
+  if (process.env.NETWORK_STATUS_DISABLE_ICMP === "1") return false;
+  if (process.env.VERCEL === "1") return false;
+  return true;
+}
+
+export function skippedProbeOutcome(): ProbeOutcome {
+  return {
+    ok: false,
+    method: "ping",
+    liveCheckUnavailable: true,
+  };
+}
+
 /** Single ICMP probe: prefer fping; fall back to OS ping when fping is absent (e.g. Windows). */
 export async function icmpProbe(host: string): Promise<ProbeOutcome> {
+  if (!isLiveIcmpEnvironment()) {
+    return skippedProbeOutcome();
+  }
   const fp = await probeFping(host);
   if ("skip" in fp) return probeSystemPing(host);
   return fp;

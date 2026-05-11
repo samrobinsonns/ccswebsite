@@ -7,7 +7,7 @@ import {
 import type { ProbeOutcome } from "@/lib/network/probe";
 import { icmpProbe } from "@/lib/network/probe";
 
-export type ServiceHealth = "operational" | "degraded" | "major-outage";
+export type ServiceHealth = "operational" | "degraded" | "major-outage" | "unverified";
 
 export interface NetworkMonitorSnapshot {
   id: string;
@@ -28,13 +28,18 @@ export interface NetworkStatusPayload {
   standaloneMonitors: NetworkMonitorSnapshot[];
 }
 
-function classifyCurrent(out: ProbeOutcome): ServiceHealth {
+function classifyCurrent(out: ProbeOutcome): ServiceHealth | "omit" {
+  if (out.liveCheckUnavailable) return "omit";
   if (out.ok) return "operational";
   return "major-outage";
 }
 
 function rollupOverall(monitors: NetworkMonitorSnapshot[]): ServiceHealth {
-  const stats = monitors.map((m) => classifyCurrent(m.current));
+  const stats = monitors
+    .map((m) => classifyCurrent(m.current))
+    .filter((s): s is ServiceHealth => s !== "omit");
+
+  if (stats.length === 0) return "unverified";
   if (stats.every((s) => s === "operational")) return "operational";
   if (stats.every((s) => s === "major-outage")) return "major-outage";
   return "degraded";
